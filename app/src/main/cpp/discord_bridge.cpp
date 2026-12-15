@@ -113,10 +113,10 @@ void sendRichPresenceLocked() {
             LOGD("Rich Presence actualizada correctamente en Discord");
             notifyKotlinPresenceResult(true, "Rich Presence publicada en Discord");
         } else {
-            LOGE("Error al publicar Rich Presence (code=%d)", static_cast<int>(result.Error()));
+            LOGE("Error al publicar Rich Presence: %s", result.Error().c_str());
             notifyKotlinPresenceResult(
                 false,
-                "Error al publicar presencia (código " + std::to_string(static_cast<int>(result.Error())) + ")"
+                "Error al publicar presencia (" + result.Error() + ")"
             );
         }
     });
@@ -224,10 +224,10 @@ Java_com_gdlauncher_app_DiscordManager_nativeUpdateTokenAndConnect(
                     gClient->Connect();
                 }
             } else {
-                LOGE("UpdateToken falló: code=%d", static_cast<int>(result.Error()));
+                LOGE("UpdateToken falló: %s", result.Error().c_str());
                 notifyKotlinStatus(
                     false,
-                    "Error validando token en SDK (" + std::to_string(static_cast<int>(result.Error())) + ")"
+                    "Error validando token en SDK (" + result.Error() + ")"
                 );
             }
         }
