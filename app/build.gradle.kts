@@ -14,9 +14,17 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
+        val discordAppId = "1581399876288385190"
+        manifestPlaceholders["discordAppId"] = discordAppId
+        buildConfigField("long", "DISCORD_APPLICATION_ID", "${discordAppId}L")
+
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
@@ -47,6 +55,7 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.browser:browser:1.8.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")

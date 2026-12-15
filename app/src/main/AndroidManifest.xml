@@ -12,6 +12,7 @@
 
     <queries>
         <package android:name="com.robtopx.geometryjump" />
+        <package android:name="com.discord" />
     </queries>
 
     <application
@@ -31,14 +32,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- TODO: Ajusta el scheme/host al Redirect URI configurado en Discord Developer Portal si tu versión del SDK usa deep linking -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:host="authorize"
-                    android:scheme="discord-gdlauncher" />
+                <data android:scheme="discord-${discordAppId}" />
             </intent-filter>
         </activity>
 

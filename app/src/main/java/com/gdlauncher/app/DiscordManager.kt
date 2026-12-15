@@ -3,30 +3,37 @@ package com.gdlauncher.app
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.util.Base64
 import android.util.Log
+import androidx.browser.customtabs.CustomTabsIntent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-
-// TODO: Revisa el paquete y los nombres exactos de las clases dentro de tu app/libs/discord_partner_sdk.aar
-// En Discord Social SDK para Android suelen encontrarse bajo com.discord.socialsdk.*
-// Descomenta y ajusta los imports según las clases reales de tu .aar:
-// import com.discord.socialsdk.Activity as DiscordActivity
-// import com.discord.socialsdk.ActivityTimestamps
-// import com.discord.socialsdk.ActivityTypes
-// import com.discord.socialsdk.AuthorizationCodeVerifier
-// import com.discord.socialsdk.Client
-// import com.discord.socialsdk.ClientResult
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 object DiscordManager {
 
     private const val TAG = "DiscordManager"
 
-    // TODO: Reemplaza este valor con el Application ID de tu aplicación en Discord Developer Portal
-    const val APPLICATION_ID: Long = 0L
+    // Toma automáticamente el valor de `discordAppId` configurado en app/build.gradle.kts.
+    // También puedes escribirlo directamente aquí si lo prefieres (recuerda actualizar app/build.gradle.kts para el manifest).
+    const val APPLICATION_ID: Long = BuildConfig.DISCORD_APPLICATION_ID
 
-    // TODO: Ajusta el Redirect URI si tu aplicación en Discord Developer Portal usa otro esquema
-    const val OAUTH_REDIRECT_URI: String = "discord-gdlauncher://authorize"
+    private const val PREFS_NAME = "gd_discord_auth_prefs"
+    private const val KEY_CODE_VERIFIER = "pkce_code_verifier"
+    private const val KEY_ACCESS_TOKEN = "discord_access_token"
+    private const val KEY_USERNAME = "discord_username"
+    private const val KEY_CUSTOM_APP_ID = "custom_app_id"
 
     enum class AuthState {
         DISCONNECTED,
@@ -36,6 +43,8 @@ object DiscordManager {
         ERROR
     }
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private val _authState = MutableStateFlow(AuthState.DISCONNECTED)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
@@ -44,124 +53,241 @@ object DiscordManager {
 
     private var isInitialized = false
 
-    // TODO: Reemplaza Any? con el tipo real del cliente del Discord Social SDK (por ejemplo, Client?)
-    private var discordClient: Any? = null
+    fun getEffectiveApplicationId(context: Context): Long {
+        if (APPLICATION_ID != 0L) return APPLICATION_ID
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getLong(KEY_CUSTOM_APP_ID, 0L)
+    }
 
-    // TODO: Reemplaza Any? con AuthorizationCodeVerifier? si el SDK usa PKCE manual en Android
-    private var pendingCodeVerifier: Any? = null
+    fun saveTemporaryApplicationId(context: Context, appId: Long) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(KEY_CUSTOM_APP_ID, appId).apply()
+        isInitialized = false
+        initialize(context)
+    }
 
-    fun initialize(context: Context) {
+    fun getRedirectUri(appId: Long): String = "discord-$appId:/authorize/callback"
+
+    fun initialize(context: Context, activity: Activity? = null) {
+        if (activity != null) {
+            attachEngineActivity(activity)
+        }
+
         if (isInitialized) return
 
-        if (APPLICATION_ID == 0L) {
+        val appId = getEffectiveApplicationId(context)
+        if (appId == 0L) {
             _authState.value = AuthState.ERROR
-            _statusMessage.value = "Error: Configura APPLICATION_ID en DiscordManager.kt"
-            Log.e(TAG, "APPLICATION_ID no configurado (actualmente es 0L)")
+            _statusMessage.value = "Falta configurar discordAppId en app/build.gradle.kts"
+            Log.w(TAG, "APPLICATION_ID es 0L")
             return
         }
 
         _authState.value = AuthState.INITIALIZING
         _statusMessage.value = "Inicializando Discord SDK..."
 
-        try {
-            // TODO: Reemplaza este bloque con la inicialización real de tu discord_partner_sdk.aar.
-            // Ejemplo orientativo del Discord Social SDK:
-            //
-            // val client = Client()
-            // client.setApplicationId(APPLICATION_ID)
-            // client.setStatusChangedCallback { status, error, errorDetail ->
-            //     if (status == Client.Status.Ready) {
-            //         _authState.value = AuthState.CONNECTED
-            //         _statusMessage.value = "Conectado a Discord"
-            //     } else if (error != Client.Error.None) {
-            //         _authState.value = AuthState.ERROR
-            //         _statusMessage.value = "Error de conexión: $errorDetail"
-            //     }
-            // }
-            // discordClient = client
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedToken = prefs.getString(KEY_ACCESS_TOKEN, null)
+        val savedUser = prefs.getString(KEY_USERNAME, null)
 
-            isInitialized = true
+        // TODO: Inicializa aquí tu instancia nativa/SDK de discord_partner_sdk.aar con `appId`
+        // y si `savedToken != null`, pásalo al cliente con `updateToken(...)` y `connect()`.
+        isInitialized = true
+
+        if (!savedToken.isNullOrBlank()) {
+            _authState.value = AuthState.CONNECTED
+            _statusMessage.value = if (!savedUser.isNullOrBlank()) {
+                "Conectado como $savedUser"
+            } else {
+                "Conectado a Discord"
+            }
+        } else {
             _authState.value = AuthState.DISCONNECTED
-            _statusMessage.value = "SDK inicializado. Listo para iniciar sesión."
-            Log.d(TAG, "Discord SDK inicializado con APPLICATION_ID=$APPLICATION_ID (app=${context.packageName})")
-        } catch (e: Exception) {
-            _authState.value = AuthState.ERROR
-            _statusMessage.value = "Error al inicializar SDK: ${e.message}"
-            Log.e(TAG, "Error inicializando Discord SDK", e)
+            _statusMessage.value = "Listo para iniciar sesión (App ID: $appId)"
         }
     }
 
-    fun loginWithDiscord(activity: Activity) {
-        if (!isInitialized) {
-            initialize(activity.applicationContext)
+    private fun attachEngineActivity(activity: Activity) {
+        try {
+            val clazz = Class.forName("com.discord.socialsdk.DiscordSocialSdkInit")
+            val method = clazz.getMethod("setEngineActivity", Activity::class.java)
+            method.invoke(null, activity)
+            Log.d(TAG, "DiscordSocialSdkInit.setEngineActivity registrado")
+        } catch (t: Throwable) {
+            Log.d(TAG, "DiscordSocialSdkInit no disponible o firma distinta: ${t.message}")
         }
-        if (APPLICATION_ID == 0L) {
+    }
+
+    fun loginWithDiscord(activity: Activity, onMissingAppId: () -> Unit) {
+        val appId = getEffectiveApplicationId(activity)
+        if (appId == 0L) {
+            _authState.value = AuthState.ERROR
+            _statusMessage.value = "Configura tu Application ID antes de iniciar sesión"
+            onMissingAppId()
+            return
+        }
+
+        if (!isInitialized) {
+            initialize(activity.applicationContext, activity)
+        }
+
+        _authState.value = AuthState.AUTHENTICATING
+        _statusMessage.value = "Abriendo Discord para iniciar sesión..."
+
+        val codeVerifier = generateCodeVerifier()
+        val codeChallenge = generateCodeChallenge(codeVerifier)
+        val redirectUri = getRedirectUri(appId)
+
+        activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CODE_VERIFIER, codeVerifier)
+            .apply()
+
+        val authUri = Uri.parse("https://discord.com/oauth2/authorize").buildUpon()
+            .appendQueryParameter("client_id", appId.toString())
+            .appendQueryParameter("redirect_uri", redirectUri)
+            .appendQueryParameter("response_type", "code")
+            .appendQueryParameter("scope", "identify openid sdk.social_layer_presence")
+            .appendQueryParameter("code_challenge", codeChallenge)
+            .appendQueryParameter("code_challenge_method", "S256")
+            .appendQueryParameter("prompt", "consent")
+            .build()
+
+        try {
+            val customTabsIntent = CustomTabsIntent.Builder().build()
+            customTabsIntent.launchUrl(activity, authUri)
+        } catch (e: Exception) {
+            Log.w(TAG, "CustomTabs falló, abriendo navegador estándar", e)
+            try {
+                val fallbackIntent = Intent(Intent.ACTION_VIEW, authUri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                activity.startActivity(fallbackIntent)
+            } catch (e2: Exception) {
+                _authState.value = AuthState.ERROR
+                _statusMessage.value = "No se pudo abrir el navegador: ${e2.message}"
+                Log.e(TAG, "No se pudo abrir URL OAuth", e2)
+            }
+        }
+    }
+
+    fun handleOAuthRedirect(context: Context, intent: Intent?) {
+        val data = intent?.data ?: return
+        val appId = getEffectiveApplicationId(context)
+        if (appId == 0L || data.scheme != "discord-$appId") return
+
+        val error = data.getQueryParameter("error")
+        if (!error.isNullOrBlank()) {
+            _authState.value = AuthState.ERROR
+            _statusMessage.value = "Inicio de sesión cancelado: $error"
+            return
+        }
+
+        val authCode = data.getQueryParameter("code") ?: return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val codeVerifier = prefs.getString(KEY_CODE_VERIFIER, null)
+
+        if (codeVerifier.isNullOrBlank()) {
+            _authState.value = AuthState.ERROR
+            _statusMessage.value = "Error PKCE: falta code_verifier"
             return
         }
 
         _authState.value = AuthState.AUTHENTICATING
-        _statusMessage.value = "Iniciando sesión con Discord..."
+        _statusMessage.value = "Completando autenticación con Discord..."
 
-        try {
-            // TODO: Reemplaza este bloque con el flujo OAuth2 del Discord Social SDK en Android.
-            // Ejemplo orientativo (PKCE + Authorize):
-            //
-            // val client = discordClient as Client
-            // val codeVerifier = client.createAuthorizationCodeVerifier()
-            // pendingCodeVerifier = codeVerifier
-            //
-            // val args = Client.AuthorizationArgs().apply {
-            //     clientId = APPLICATION_ID
-            //     scopes = Client.getDefaultPresenceScopes()
-            //     codeChallenge = codeVerifier.challenge()
-            // }
-            //
-            // client.authorize(args) { result, code, redirectUri ->
-            //     if (result.successful()) {
-            //         client.getToken(
-            //             APPLICATION_ID,
-            //             code,
-            //             codeVerifier.verifier(),
-            //             redirectUri
-            //         ) { tokenResult, accessToken, refreshToken, tokenType, expiresIn, scope ->
-            //             if (tokenResult.successful()) {
-            //                 client.updateToken(tokenType, accessToken) { updateResult ->
-            //                     if (updateResult.successful()) {
-            //                         client.connect()
-            //                     }
-            //                 }
-            //             } else {
-            //                 _authState.value = AuthState.ERROR
-            //                 _statusMessage.value = "Error obteniendo token OAuth"
-            //             }
-            //         }
-            //     } else {
-            //         _authState.value = AuthState.ERROR
-            //         _statusMessage.value = "Inicio de sesión cancelado o fallido"
-            //     }
-            // }
-
-            Log.d(TAG, "Flujo OAuth iniciado para activity=${activity.localClassName}")
-
-            // TODO: Elimina esta asignación simulada cuando conectes el callback real de client.connect()
-            _authState.value = AuthState.CONNECTED
-            _statusMessage.value = "Conectado a Discord (pendiente enlazar callback real del SDK)"
-        } catch (e: Exception) {
-            _authState.value = AuthState.ERROR
-            _statusMessage.value = "Error en OAuth: ${e.message}"
-            Log.e(TAG, "Error durante el login OAuth", e)
+        scope.launch {
+            exchangeCodeForToken(context.applicationContext, appId, authCode, codeVerifier)
         }
     }
 
-    fun handleOAuthRedirect(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (data.scheme != "discord-gdlauncher") return
+    private fun exchangeCodeForToken(
+        context: Context,
+        appId: Long,
+        code: String,
+        codeVerifier: String
+    ) {
+        try {
+            val body = listOf(
+                "client_id" to appId.toString(),
+                "grant_type" to "authorization_code",
+                "code" to code,
+                "redirect_uri" to getRedirectUri(appId),
+                "code_verifier" to codeVerifier
+            ).joinToString("&") { (k, v) ->
+                "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+            }
 
-        val authCode = data.getQueryParameter("code")
-        Log.d(TAG, "Redirect OAuth recibido: codePresent=${authCode != null}")
+            val conn = (URL("https://discord.com/api/oauth2/token").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 15_000
+                readTimeout = 15_000
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            }
 
-        // TODO: Si tu versión del Discord Social SDK requiere pasar manualmente el redirect/code al cliente,
-        // procesa aquí `authCode` con `pendingCodeVerifier` y llama a `client.getToken(...)`.
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+
+            val responseCode = conn.responseCode
+            val responseText = (if (responseCode in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()
+                ?.use { it.readText() }
+                .orEmpty()
+
+            if (responseCode !in 200..299) {
+                _authState.value = AuthState.ERROR
+                _statusMessage.value = "Error OAuth ($responseCode) al obtener token"
+                Log.e(TAG, "Error token Discord: $responseCode -> $responseText")
+                return
+            }
+
+            val json = JSONObject(responseText)
+            val accessToken = json.optString("access_token")
+            if (accessToken.isBlank()) {
+                _authState.value = AuthState.ERROR
+                _statusMessage.value = "Respuesta inválida de Discord OAuth"
+                return
+            }
+
+            val username = fetchDiscordUsername(accessToken)
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_ACCESS_TOKEN, accessToken)
+                .putString(KEY_USERNAME, username)
+                .remove(KEY_CODE_VERIFIER)
+                .apply()
+
+            // TODO: Pasa `accessToken` a tu cliente de discord_partner_sdk.aar:
+            // client.updateToken(AuthorizationTokenType.Bearer, accessToken) { ... client.connect() }
+
+            _authState.value = AuthState.CONNECTED
+            _statusMessage.value = if (!username.isNullOrBlank()) {
+                "Conectado como $username"
+            } else {
+                "Conectado a Discord"
+            }
+        } catch (e: Exception) {
+            _authState.value = AuthState.ERROR
+            _statusMessage.value = "Error de red en OAuth: ${e.message}"
+            Log.e(TAG, "Error intercambiando código OAuth", e)
+        }
+    }
+
+    private fun fetchDiscordUsername(accessToken: String): String? {
+        return try {
+            val conn = (URL("https://discord.com/api/users/@me").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                setRequestProperty("Authorization", "Bearer $accessToken")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(text)
+            json.optString("global_name").ifBlank { json.optString("username") }.ifBlank { null }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun updateRichPresence(
@@ -169,35 +295,16 @@ object DiscordManager {
         state: String,
         startTimestampSeconds: Long
     ) {
-        if (!isInitialized) {
-            Log.w(TAG, "updateRichPresence llamado antes de inicializar el SDK")
-            return
-        }
-
         try {
-            // TODO: Reemplaza este bloque con la construcción y envío real de Rich Presence en tu .aar.
-            // Ejemplo orientativo del Discord Social SDK:
-            //
-            // val client = discordClient as Client
-            // val timestamps = ActivityTimestamps().apply {
-            //     start = startTimestampSeconds
-            // }
-            // val activity = DiscordActivity().apply {
+            // TODO: Conecta aquí la llamada real de Rich Presence de discord_partner_sdk.aar:
+            // val activity = Activity().apply {
             //     type = ActivityTypes.Playing
             //     name = "Geometry Dash"
             //     this.details = details
-            //     if (state.isNotBlank()) {
-            //         this.state = state
-            //     }
-            //     this.timestamps = timestamps
+            //     if (state.isNotBlank()) this.state = state
+            //     timestamps = ActivityTimestamps().apply { start = startTimestampSeconds }
             // }
-            // client.updateRichPresence(activity) { result ->
-            //     if (result.successful()) {
-            //         Log.d(TAG, "Rich Presence actualizada correctamente")
-            //     } else {
-            //         Log.e(TAG, "Error actualizando Rich Presence: ${result.error()}")
-            //     }
-            // }
+            // client.updateRichPresence(activity) { ... }
 
             _statusMessage.value = buildString {
                 append("Rich Presence activa: ")
@@ -217,15 +324,8 @@ object DiscordManager {
     }
 
     fun clearRichPresence() {
-        if (!isInitialized) return
-
         try {
-            // TODO: Reemplaza este bloque con el método real de limpieza de presencia de tu .aar.
-            // Ejemplo orientativo:
-            //
-            // val client = discordClient as Client
-            // client.clearRichPresence()
-
+            // TODO: Llama aquí a `client.clearRichPresence()` en discord_partner_sdk.aar
             if (_authState.value == AuthState.CONNECTED) {
                 _statusMessage.value = "Conectado a Discord (sin partida activa)"
             } else {
@@ -238,7 +338,24 @@ object DiscordManager {
     }
 
     fun runCallbacks() {
-        // TODO: Si tu versión del Discord Social SDK requiere tick/callbacks periódicos en Android
-        // (por ejemplo NativeMethods / RunCallbacks), invócalo aquí desde PresenceService o un loop.
+        // TODO: Si tu wrapper del Discord Social SDK requiere RunCallbacks() periódico, invócalo aquí.
+    }
+
+    private fun generateCodeVerifier(): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        return Base64.encodeToString(
+            bytes,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+    }
+
+    private fun generateCodeChallenge(codeVerifier: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(codeVerifier.toByteArray(Charsets.US_ASCII))
+        return Base64.encodeToString(
+            digest,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
     }
 }

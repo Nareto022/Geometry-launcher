@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -49,8 +50,8 @@ class MainActivity : AppCompatActivity() {
         etCustomStatus = findViewById(R.id.etCustomStatus)
         tvStatus = findViewById(R.id.tvStatus)
 
-        DiscordManager.initialize(applicationContext)
-        DiscordManager.handleOAuthRedirect(intent)
+        DiscordManager.initialize(applicationContext, this)
+        DiscordManager.handleOAuthRedirect(applicationContext, intent)
 
         restoreCustomStatus()
         setupListeners()
@@ -60,7 +61,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        DiscordManager.handleOAuthRedirect(intent)
+        DiscordManager.handleOAuthRedirect(applicationContext, intent)
     }
 
     override fun onResume() {
@@ -81,7 +82,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         btnLoginDiscord.setOnClickListener {
-            DiscordManager.loginWithDiscord(this)
+            DiscordManager.loginWithDiscord(this) {
+                showMissingAppIdDialog()
+            }
         }
 
         etCustomStatus.doAfterTextChanged { editable ->
@@ -100,6 +103,35 @@ class MainActivity : AppCompatActivity() {
         btnPlay.setOnClickListener {
             handlePlayClick()
         }
+    }
+
+    private fun showMissingAppIdDialog() {
+        val input = EditText(this).apply {
+            hint = "Ej. 123456789012345678"
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Falta tu Application ID de Discord")
+            .setMessage(
+                "El proyecto tiene discordAppId = \"0\" en app/build.gradle.kts.\n\n" +
+                    "Para que el login vuelva automáticamente a la app, pon tu ID real en " +
+                    "app/build.gradle.kts y registra en Discord Developer Portal (OAuth2 -> Redirects):\n" +
+                    "discord-TU_APP_ID:/authorize/callback\n\n" +
+                    "También puedes escribir tu ID aquí para abrir la pantalla de Discord ahora:"
+            )
+            .setView(input)
+            .setPositiveButton("Guardar y probar") { _, _ ->
+                val enteredId = input.text?.toString()?.trim()?.toLongOrNull()
+                if (enteredId == null || enteredId <= 0L) {
+                    Toast.makeText(this, "Ingresa un Application ID numérico válido", Toast.LENGTH_SHORT).show()
+                } else {
+                    DiscordManager.saveTemporaryApplicationId(this, enteredId)
+                    DiscordManager.loginWithDiscord(this) {}
+                }
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
     }
 
     private fun observeStates() {
