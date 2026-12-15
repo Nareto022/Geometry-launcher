@@ -1,0 +1,199 @@
+package com.gdlauncher.app
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var btnLoginDiscord: Button
+    private lateinit var btnPlay: Button
+    private lateinit var etCustomStatus: EditText
+    private lateinit var tvStatus: TextView
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                Toast.makeText(
+                    this,
+                    "Permiso de notificaciones denegado. La presencia seguirá funcionando.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            proceedLaunchGeometryDash()
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        btnLoginDiscord = findViewById(R.id.btnLoginDiscord)
+        btnPlay = findViewById(R.id.btnPlay)
+        etCustomStatus = findViewById(R.id.etCustomStatus)
+        tvStatus = findViewById(R.id.tvStatus)
+
+        DiscordManager.initialize(applicationContext)
+        DiscordManager.handleOAuthRedirect(intent)
+
+        restoreCustomStatus()
+        setupListeners()
+        observeStates()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        DiscordManager.handleOAuthRedirect(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshPermissionHint()
+    }
+
+    private fun restoreCustomStatus() {
+        val prefs = getSharedPreferences(PresenceService.PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getString(PresenceService.KEY_CUSTOM_STATUS, "") ?: ""
+        etCustomStatus.setText(saved)
+    }
+
+    private fun saveCustomStatus(text: String) {
+        val prefs = getSharedPreferences(PresenceService.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(PresenceService.KEY_CUSTOM_STATUS, text).apply()
+    }
+
+    private fun setupListeners() {
+        btnLoginDiscord.setOnClickListener {
+            DiscordManager.loginWithDiscord(this)
+        }
+
+        etCustomStatus.doAfterTextChanged { editable ->
+            val text = editable?.toString().orEmpty()
+            saveCustomStatus(text)
+
+            if (PresenceService.isPlaying.value) {
+                val updateIntent = Intent(this, PresenceService::class.java).apply {
+                    action = PresenceService.ACTION_UPDATE_CUSTOM_STATUS
+                    putExtra(PresenceService.EXTRA_CUSTOM_STATUS, text)
+                }
+                startService(updateIntent)
+            }
+        }
+
+        btnPlay.setOnClickListener {
+            handlePlayClick()
+        }
+    }
+
+    private fun observeStates() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                combine(
+                    DiscordManager.authState,
+                    DiscordManager.statusMessage,
+                    PresenceService.serviceStateText,
+                    PresenceService.isPlaying
+                ) { authState, discordMsg, serviceMsg, isPlaying ->
+                    val usageOk = GameWatcher.hasUsageStatsPermission(this@MainActivity)
+                    buildString {
+                        append("Discord: ")
+                        append(discordMsg)
+                        append("\n")
+                        append("Juego: ")
+                        append(if (isPlaying) serviceMsg else "Inactivo")
+                        append("\n")
+                        append("Acceso al uso: ")
+                        append(if (usageOk) "Concedido" else "Falta permiso")
+                        if (authState == DiscordManager.AuthState.CONNECTED) {
+                            append("\nSesión lista para Rich Presence")
+                        }
+                    }
+                }.collect { fullStatus ->
+                    tvStatus.text = fullStatus
+                }
+            }
+        }
+    }
+
+    private fun refreshPermissionHint() {
+        if (!GameWatcher.hasUsageStatsPermission(this)) {
+            tvStatus.append("\n(Pulsa Jugar para otorgar Acceso al uso)")
+        }
+    }
+
+    private fun handlePlayClick() {
+        if (!GameWatcher.hasUsageStatsPermission(this)) {
+            showUsageAccessDialog()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val hasNotifPerm = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (!hasNotifPerm) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+
+        proceedLaunchGeometryDash()
+    }
+
+    private fun showUsageAccessDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Permiso necesario")
+            .setMessage(
+                "GD Launcher necesita el permiso de Acceso al uso para detectar cuando " +
+                    "Geometry Dash está abierto o se cierra y actualizar tu Rich Presence en Discord."
+            )
+            .setPositiveButton("Ir a Ajustes") { _, _ ->
+                GameWatcher.openUsageStatsSettings(this)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun proceedLaunchGeometryDash() {
+        val launchIntent = packageManager.getLaunchIntentForPackage(GameWatcher.GD_PACKAGE_NAME)
+        if (launchIntent == null) {
+            Toast.makeText(
+                this,
+                "No se encontró Geometry Dash (${GameWatcher.GD_PACKAGE_NAME}) instalado.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val customText = etCustomStatus.text?.toString().orEmpty()
+        saveCustomStatus(customText)
+
+        val serviceIntent = Intent(this, PresenceService::class.java).apply {
+            action = PresenceService.ACTION_START_WATCHING
+            putExtra(PresenceService.EXTRA_CUSTOM_STATUS, customText)
+        }
+        ContextCompat.startForegroundService(this, serviceIntent)
+
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(launchIntent)
+    }
+}

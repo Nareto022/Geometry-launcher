@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GD Launcher</string>
+    <string name="subtitle_text">Discord Rich Presence para Geometry Dash</string>
+    <string name="login_discord">Iniciar sesión con Discord</string>
+    <string name="play_button">Jugar</string>
+    <string name="custom_status_hint">Estado manual (ej. Grindeando demons)</string>
+    <string name="initial_status">Estado: Inicializando...</string>
+    <string name="notification_channel_name">Estado de Geometry Dash</string>
+    <string name="notification_channel_description">Mantiene activa la Rich Presence de Discord mientras juegas.</string>
+    <string name="stop_presence">Detener</string>
+</resources>

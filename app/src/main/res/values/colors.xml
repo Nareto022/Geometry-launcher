@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_dark">#121318</color>
+    <color name="surface_dark">#1E2028</color>
+    <color name="discord_blurple">#5865F2</color>
+    <color name="gd_green">#3CE66B</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#B5BAC1</color>
+</resources>
