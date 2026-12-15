@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: Build Debug APK & Geode Mod
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  build-apk:
     runs-on: ubuntu-latest
 
     steps:
@@ -42,3 +42,25 @@ jobs:
         with:
           name: gd-launcher-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+  build-geode-mod:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Geode Mod (Android64)
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          path: 'geode-mod'
+          target: Android64
+          sdk: 'given'
+
+      - name: Upload Geode Mod artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gd-launcher-geode-mod
+          path: |
+            geode-mod/build/*.geode
+            build/*.geode

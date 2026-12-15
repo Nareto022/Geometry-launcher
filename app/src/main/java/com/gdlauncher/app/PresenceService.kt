@@ -41,8 +41,12 @@ class PresenceService : Service() {
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val localServer = LocalPresenceServer { payload ->
+        handleModPayload(payload)
+    }
 
     private var customStatus: String = ""
+    private var latestModPayload: ModPresencePayload? = null
     private var sessionStartTimestampSeconds: Long = 0L
     private var serviceStartMillis: Long = 0L
     private var hasDetectedGameInSession: Boolean = false
@@ -58,7 +62,9 @@ class PresenceService : Service() {
             ACTION_START_WATCHING -> {
                 customStatus = intent.getStringExtra(EXTRA_CUSTOM_STATUS)
                     ?: loadSavedCustomStatus()
+                latestModPayload = null
                 startForeground(NOTIFICATION_ID, buildNotification("Esperando a Geometry Dash..."))
+                localServer.start(serviceScope)
                 beginWatchingGame()
             }
 
@@ -75,6 +81,16 @@ class PresenceService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    private fun handleModPayload(payload: ModPresencePayload) {
+        latestModPayload = payload
+        if (!hasDetectedGameInSession) {
+            hasDetectedGameInSession = true
+            sessionStartTimestampSeconds = System.currentTimeMillis() / 1000L
+            _isPlaying.value = true
+        }
+        applyActivePresence()
     }
 
     private fun beginWatchingGame() {
@@ -108,15 +124,42 @@ class PresenceService : Service() {
 
     private fun applyActivePresence() {
         val manualText = customStatus.trim()
-        val detailsText = if (manualText.isNotEmpty()) {
-            manualText
+        val mod = latestModPayload
+
+        val detailsText: String
+        val stateText: String
+
+        if (mod != null) {
+            when (mod.status) {
+                "playing" -> {
+                    val levelName = mod.level.ifBlank { "Nivel" }
+                    val percentPart = if (mod.percent >= 0) " (${mod.percent}%)" else ""
+                    detailsText = "$levelName$percentPart"
+                    stateText = if (mod.practice) "Modo Práctica" else "Modo Normal"
+                }
+
+                "editor" -> {
+                    detailsText = if (mod.level.isNotBlank()) {
+                        "Editando ${mod.level}"
+                    } else {
+                        "En el editor de niveles"
+                    }
+                    stateText = manualText.ifBlank { "Creando nivel" }
+                }
+
+                "searching" -> {
+                    detailsText = "Buscando niveles"
+                    stateText = manualText.ifBlank { "Explorando niveles online" }
+                }
+
+                else -> {
+                    detailsText = manualText.ifBlank { "En el menú principal" }
+                    stateText = "Geometry Dash"
+                }
+            }
         } else {
-            "Jugando Geometry Dash"
-        }
-        val stateText = if (manualText.isNotEmpty()) {
-            "Jugando Geometry Dash"
-        } else {
-            ""
+            detailsText = manualText.ifBlank { "Jugando Geometry Dash" }
+            stateText = if (manualText.isNotBlank()) "Jugando Geometry Dash" else ""
         }
 
         DiscordManager.updateRichPresence(
@@ -125,10 +168,10 @@ class PresenceService : Service() {
             startTimestampSeconds = sessionStartTimestampSeconds
         )
 
-        val notifContent = if (manualText.isNotEmpty()) {
-            "GD: $manualText"
+        val notifContent = if (stateText.isNotBlank() && stateText != "Geometry Dash") {
+            "$detailsText • $stateText"
         } else {
-            "Jugando Geometry Dash"
+            detailsText
         }
 
         _serviceStateText.value = notifContent
@@ -136,8 +179,10 @@ class PresenceService : Service() {
     }
 
     private fun stopPresenceAndService() {
+        localServer.stop()
         GameWatcher.stopWatching()
         DiscordManager.clearRichPresence()
+        latestModPayload = null
         _isPlaying.value = false
         _serviceStateText.value = "Partida finalizada. Presencia limpiada."
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -199,6 +244,7 @@ class PresenceService : Service() {
     }
 
     override fun onDestroy() {
+        localServer.stop()
         GameWatcher.stopWatching()
         serviceScope.cancel()
         super.onDestroy()

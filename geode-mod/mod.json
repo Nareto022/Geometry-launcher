@@ -1,0 +1,11 @@
+{
+    "geode": "5.11.2",
+    "gd": {
+        "android": "2.2081"
+    },
+    "id": "gdlauncher.richpresence",
+    "name": "GD Launcher Rich Presence",
+    "version": "v1.0.0",
+    "developer": "GDLauncher",
+    "description": "Envía el nivel, porcentaje y modo actual en tiempo real a GD Launcher."
+}

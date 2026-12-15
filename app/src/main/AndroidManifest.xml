@@ -11,6 +11,7 @@
         tools:ignore="ProtectedPermissions" />
 
     <queries>
+        <package android:name="com.geode.launcher" />
         <package android:name="com.robtopx.geometryjump" />
         <package android:name="com.discord" />
     </queries>

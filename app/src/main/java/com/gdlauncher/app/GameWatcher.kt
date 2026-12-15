@@ -5,6 +5,7 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
@@ -16,14 +17,27 @@ import kotlinx.coroutines.launch
 
 object GameWatcher {
 
-    // Constante fácil de cambiar si el nombre del paquete de Geometry Dash es distinto
+    // Paquete principal de Geometry Dash y Geode Launcher en Android
     const val GD_PACKAGE_NAME: String = "com.robtopx.geometryjump"
+    const val GEODE_PACKAGE_NAME: String = "com.geode.launcher"
+
+    val WATCHED_PACKAGES: Set<String> = setOf(GEODE_PACKAGE_NAME, GD_PACKAGE_NAME)
 
     const val POLL_INTERVAL_MS: Long = 5_000L
 
     private var watchJob: Job? = null
     private var lastKnownForegroundPackage: String? = null
     private var lastQueryTimestampMs: Long = 0L
+
+    fun resolveLaunchIntent(packageManager: PackageManager): Pair<String, Intent>? {
+        packageManager.getLaunchIntentForPackage(GEODE_PACKAGE_NAME)?.let {
+            return GEODE_PACKAGE_NAME to it
+        }
+        packageManager.getLaunchIntentForPackage(GD_PACKAGE_NAME)?.let {
+            return GD_PACKAGE_NAME to it
+        }
+        return null
+    }
 
     fun hasUsageStatsPermission(context: Context): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -80,8 +94,8 @@ object GameWatcher {
             if (isResumed && event.timeStamp >= latestEventTime) {
                 latestEventTime = event.timeStamp
                 detectedPackage = event.packageName
-            } else if (isPaused && event.packageName == GD_PACKAGE_NAME && event.timeStamp >= latestEventTime) {
-                if (detectedPackage == GD_PACKAGE_NAME) {
+            } else if (isPaused && event.packageName in WATCHED_PACKAGES && event.timeStamp >= latestEventTime) {
+                if (detectedPackage == event.packageName) {
                     latestEventTime = event.timeStamp
                     detectedPackage = null
                 }
@@ -103,7 +117,7 @@ object GameWatcher {
         lastQueryTimestampMs = now
         lastKnownForegroundPackage = detectedPackage
 
-        return detectedPackage == GD_PACKAGE_NAME
+        return detectedPackage in WATCHED_PACKAGES
     }
 
     fun startWatching(

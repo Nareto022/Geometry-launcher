@@ -206,15 +206,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun proceedLaunchGeometryDash() {
-        val launchIntent = packageManager.getLaunchIntentForPackage(GameWatcher.GD_PACKAGE_NAME)
-        if (launchIntent == null) {
+        val resolved = GameWatcher.resolveLaunchIntent(packageManager)
+        if (resolved == null) {
             Toast.makeText(
                 this,
-                "No se encontró Geometry Dash (${GameWatcher.GD_PACKAGE_NAME}) instalado.",
+                "No se encontró Geode (${GameWatcher.GEODE_PACKAGE_NAME}) ni Geometry Dash (${GameWatcher.GD_PACKAGE_NAME}) instalado.",
                 Toast.LENGTH_LONG
             ).show()
             return
         }
+        val (_, launchIntent) = resolved
 
         val customText = etCustomStatus.text?.toString().orEmpty()
         saveCustomStatus(customText)
