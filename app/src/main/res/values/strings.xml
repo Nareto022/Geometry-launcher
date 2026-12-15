@@ -5,6 +5,7 @@
     <string name="login_discord">Iniciar sesión con Discord</string>
     <string name="play_button">Jugar</string>
     <string name="custom_status_hint">Estado manual (ej. Grindeando demons)</string>
+    <string name="app_id_hint">Discord Application ID</string>
     <string name="initial_status">Estado: Inicializando...</string>
     <string name="notification_channel_name">Estado de Geometry Dash</string>
     <string name="notification_channel_description">Mantiene activa la Rich Presence de Discord mientras juegas.</string>

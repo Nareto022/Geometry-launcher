@@ -96,7 +96,6 @@ void sendRichPresenceLocked() {
 
     discordpp::Activity activity;
     activity.SetType(discordpp::ActivityTypes::Playing);
-    activity.SetName("Geometry Dash");
     activity.SetDetails(gPendingDetails);
     if (!gPendingState.empty()) {
         activity.SetState(gPendingState);

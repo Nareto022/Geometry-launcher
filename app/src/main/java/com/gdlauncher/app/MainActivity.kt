@@ -26,6 +26,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var btnLoginDiscord: Button
     private lateinit var btnPlay: Button
+    private lateinit var etAppId: EditText
     private lateinit var etCustomStatus: EditText
     private lateinit var tvStatus: TextView
 
@@ -47,13 +48,14 @@ class MainActivity : AppCompatActivity() {
 
         btnLoginDiscord = findViewById(R.id.btnLoginDiscord)
         btnPlay = findViewById(R.id.btnPlay)
+        etAppId = findViewById(R.id.etAppId)
         etCustomStatus = findViewById(R.id.etCustomStatus)
         tvStatus = findViewById(R.id.tvStatus)
 
         DiscordManager.initialize(applicationContext, this)
         DiscordManager.handleOAuthRedirect(applicationContext, intent)
 
-        restoreCustomStatus()
+        restoreInputs()
         setupListeners()
         observeStates()
     }
@@ -69,7 +71,11 @@ class MainActivity : AppCompatActivity() {
         refreshPermissionHint()
     }
 
-    private fun restoreCustomStatus() {
+    private fun restoreInputs() {
+        val effectiveAppId = DiscordManager.getEffectiveApplicationId(this)
+        if (effectiveAppId > 0L) {
+            etAppId.setText(effectiveAppId.toString())
+        }
         val prefs = getSharedPreferences(PresenceService.PREFS_NAME, Context.MODE_PRIVATE)
         val saved = prefs.getString(PresenceService.KEY_CUSTOM_STATUS, "") ?: ""
         etCustomStatus.setText(saved)
@@ -82,8 +88,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         btnLoginDiscord.setOnClickListener {
+            val typedAppId = etAppId.text?.toString()?.trim()?.toLongOrNull()
+            if (typedAppId != null && typedAppId > 0L && typedAppId != DiscordManager.getEffectiveApplicationId(this)) {
+                DiscordManager.saveTemporaryApplicationId(this, typedAppId)
+            }
             DiscordManager.loginWithDiscord(this) {
                 showMissingAppIdDialog()
+            }
+        }
+
+        etAppId.doAfterTextChanged { editable ->
+            val typedId = editable?.toString()?.trim()?.toLongOrNull()
+            if (typedId != null && typedId > 0L && typedId != DiscordManager.getEffectiveApplicationId(this)) {
+                DiscordManager.saveTemporaryApplicationId(this, typedId)
             }
         }
 

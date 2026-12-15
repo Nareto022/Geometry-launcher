@@ -55,7 +55,8 @@ jobs:
         with:
           path: 'geode-mod'
           target: Android64
-          sdk: 'given'
+          sdk: 'latest'
+          cli: 'latest'
 
       - name: Upload Geode Mod artifact
         uses: actions/upload-artifact@v4

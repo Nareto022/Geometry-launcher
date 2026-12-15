@@ -106,9 +106,9 @@ object DiscordManager {
     }
 
     fun getEffectiveApplicationId(context: Context): Long {
-        if (APPLICATION_ID != 0L) return APPLICATION_ID
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getLong(KEY_CUSTOM_APP_ID, 0L)
+        val savedCustomId = prefs.getLong(KEY_CUSTOM_APP_ID, 0L)
+        return if (savedCustomId > 0L) savedCustomId else APPLICATION_ID
     }
 
     fun saveTemporaryApplicationId(context: Context, appId: Long) {

@@ -133,7 +133,7 @@ class PresenceService : Service() {
             when (mod.status) {
                 "playing" -> {
                     val levelName = mod.level.ifBlank { "Nivel" }
-                    val percentPart = if (mod.percent >= 0) " (${mod.percent}%)" else ""
+                    val percentPart = if (mod.percent >= 0) " • ${mod.percent}%" else ""
                     detailsText = "$levelName$percentPart"
                     stateText = if (mod.practice) "Modo Práctica" else "Modo Normal"
                 }
@@ -144,22 +144,22 @@ class PresenceService : Service() {
                     } else {
                         "En el editor de niveles"
                     }
-                    stateText = manualText.ifBlank { "Creando nivel" }
+                    stateText = manualText.ifBlank { "Modo Editor" }
                 }
 
                 "searching" -> {
                     detailsText = "Buscando niveles"
-                    stateText = manualText.ifBlank { "Explorando niveles online" }
+                    stateText = manualText
                 }
 
                 else -> {
                     detailsText = manualText.ifBlank { "En el menú principal" }
-                    stateText = "Geometry Dash"
+                    stateText = ""
                 }
             }
         } else {
-            detailsText = manualText.ifBlank { "Jugando Geometry Dash" }
-            stateText = if (manualText.isNotBlank()) "Jugando Geometry Dash" else ""
+            detailsText = manualText.ifBlank { "En el menú principal" }
+            stateText = ""
         }
 
         DiscordManager.updateRichPresence(
@@ -168,7 +168,7 @@ class PresenceService : Service() {
             startTimestampSeconds = sessionStartTimestampSeconds
         )
 
-        val notifContent = if (stateText.isNotBlank() && stateText != "Geometry Dash") {
+        val notifContent = if (stateText.isNotBlank()) {
             "$detailsText • $stateText"
         } else {
             detailsText
