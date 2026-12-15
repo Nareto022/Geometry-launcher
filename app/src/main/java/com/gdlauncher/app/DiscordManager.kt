@@ -20,13 +20,14 @@ import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 object DiscordManager {
 
     private const val TAG = "DiscordManager"
 
-    // Toma automáticamente el valor de `discordAppId` configurado en app/build.gradle.kts.
-    // También puedes escribirlo directamente aquí si lo prefieres (recuerda actualizar app/build.gradle.kts para el manifest).
     const val APPLICATION_ID: Long = BuildConfig.DISCORD_APPLICATION_ID
 
     private const val PREFS_NAME = "gd_discord_auth_prefs"
@@ -44,6 +45,7 @@ object DiscordManager {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sdkExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 
     private val _authState = MutableStateFlow(AuthState.DISCONNECTED)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
@@ -51,7 +53,57 @@ object DiscordManager {
     private val _statusMessage = MutableStateFlow("Desconectado de Discord")
     val statusMessage: StateFlow<String> = _statusMessage.asStateFlow()
 
+    private var nativeLibraryLoaded = false
     private var isInitialized = false
+    private var callbackTickerStarted = false
+    private var currentUsername: String? = null
+
+    init {
+        try {
+            System.loadLibrary("gdlauncher_discord")
+            nativeLibraryLoaded = true
+            Log.d(TAG, "Librería nativa gdlauncher_discord cargada")
+        } catch (t: Throwable) {
+            nativeLibraryLoaded = false
+            Log.e(TAG, "No se pudo cargar gdlauncher_discord", t)
+        }
+    }
+
+    private external fun nativeInit(appId: Long)
+    private external fun nativeUpdateTokenAndConnect(accessToken: String)
+    private external fun nativeUpdateRichPresence(
+        details: String,
+        state: String,
+        startTimestampSeconds: Long
+    )
+    private external fun nativeClearRichPresence()
+    private external fun nativeRunCallbacks()
+
+    @JvmStatic
+    fun onNativeStatusChanged(ready: Boolean, message: String) {
+        if (ready) {
+            _authState.value = AuthState.CONNECTED
+            val user = currentUsername
+            _statusMessage.value = if (!user.isNullOrBlank()) {
+                "Conectado como $user (SDK listo)"
+            } else {
+                message
+            }
+        } else {
+            if (_authState.value == AuthState.CONNECTED) {
+                _authState.value = AuthState.DISCONNECTED
+            }
+            _statusMessage.value = message
+        }
+    }
+
+    @JvmStatic
+    fun onNativePresenceResult(success: Boolean, message: String) {
+        Log.d(TAG, "Resultado Rich Presence (success=$success): $message")
+        if (!success) {
+            _statusMessage.value = message
+        }
+    }
 
     fun getEffectiveApplicationId(context: Context): Long {
         if (APPLICATION_ID != 0L) return APPLICATION_ID
@@ -73,13 +125,18 @@ object DiscordManager {
             attachEngineActivity(activity)
         }
 
+        if (!nativeLibraryLoaded) {
+            _authState.value = AuthState.ERROR
+            _statusMessage.value = "Error: no se pudo cargar el puente nativo de Discord"
+            return
+        }
+
         if (isInitialized) return
 
         val appId = getEffectiveApplicationId(context)
         if (appId == 0L) {
             _authState.value = AuthState.ERROR
             _statusMessage.value = "Falta configurar discordAppId en app/build.gradle.kts"
-            Log.w(TAG, "APPLICATION_ID es 0L")
             return
         }
 
@@ -88,23 +145,42 @@ object DiscordManager {
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedToken = prefs.getString(KEY_ACCESS_TOKEN, null)
-        val savedUser = prefs.getString(KEY_USERNAME, null)
+        currentUsername = prefs.getString(KEY_USERNAME, null)
 
-        // TODO: Inicializa aquí tu instancia nativa/SDK de discord_partner_sdk.aar con `appId`
-        // y si `savedToken != null`, pásalo al cliente con `updateToken(...)` y `connect()`.
+        sdkExecutor.execute {
+            nativeInit(appId)
+            if (!savedToken.isNullOrBlank()) {
+                nativeUpdateTokenAndConnect(savedToken)
+            }
+        }
+
+        startCallbackTicker()
         isInitialized = true
 
         if (!savedToken.isNullOrBlank()) {
-            _authState.value = AuthState.CONNECTED
-            _statusMessage.value = if (!savedUser.isNullOrBlank()) {
-                "Conectado como $savedUser"
-            } else {
-                "Conectado a Discord"
-            }
+            _authState.value = AuthState.AUTHENTICATING
+            _statusMessage.value = "Reconectando sesión de Discord..."
         } else {
             _authState.value = AuthState.DISCONNECTED
             _statusMessage.value = "Listo para iniciar sesión (App ID: $appId)"
         }
+    }
+
+    private fun startCallbackTicker() {
+        if (callbackTickerStarted || !nativeLibraryLoaded) return
+        callbackTickerStarted = true
+        sdkExecutor.scheduleWithFixedDelay(
+            {
+                try {
+                    nativeRunCallbacks()
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Error en nativeRunCallbacks", t)
+                }
+            },
+            100L,
+            250L,
+            TimeUnit.MILLISECONDS
+        )
     }
 
     private fun attachEngineActivity(activity: Activity) {
@@ -114,7 +190,7 @@ object DiscordManager {
             method.invoke(null, activity)
             Log.d(TAG, "DiscordSocialSdkInit.setEngineActivity registrado")
         } catch (t: Throwable) {
-            Log.d(TAG, "DiscordSocialSdkInit no disponible o firma distinta: ${t.message}")
+            Log.d(TAG, "DiscordSocialSdkInit no disponible: ${t.message}")
         }
     }
 
@@ -250,6 +326,8 @@ object DiscordManager {
             }
 
             val username = fetchDiscordUsername(accessToken)
+            currentUsername = username
+
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_ACCESS_TOKEN, accessToken)
@@ -257,14 +335,16 @@ object DiscordManager {
                 .remove(KEY_CODE_VERIFIER)
                 .apply()
 
-            // TODO: Pasa `accessToken` a tu cliente de discord_partner_sdk.aar:
-            // client.updateToken(AuthorizationTokenType.Bearer, accessToken) { ... client.connect() }
-
-            _authState.value = AuthState.CONNECTED
-            _statusMessage.value = if (!username.isNullOrBlank()) {
-                "Conectado como $username"
+            if (nativeLibraryLoaded) {
+                _statusMessage.value = "Conectando token con Discord SDK..."
+                sdkExecutor.execute {
+                    nativeInit(appId)
+                    nativeUpdateTokenAndConnect(accessToken)
+                }
+                startCallbackTicker()
             } else {
-                "Conectado a Discord"
+                _authState.value = AuthState.ERROR
+                _statusMessage.value = "Token obtenido, pero falta librería nativa"
             }
         } catch (e: Exception) {
             _authState.value = AuthState.ERROR
@@ -295,50 +375,44 @@ object DiscordManager {
         state: String,
         startTimestampSeconds: Long
     ) {
-        try {
-            // TODO: Conecta aquí la llamada real de Rich Presence de discord_partner_sdk.aar:
-            // val activity = Activity().apply {
-            //     type = ActivityTypes.Playing
-            //     name = "Geometry Dash"
-            //     this.details = details
-            //     if (state.isNotBlank()) this.state = state
-            //     timestamps = ActivityTimestamps().apply { start = startTimestampSeconds }
-            // }
-            // client.updateRichPresence(activity) { ... }
+        if (!nativeLibraryLoaded) {
+            Log.e(TAG, "Librería nativa no cargada; no se puede actualizar presencia")
+            return
+        }
 
-            _statusMessage.value = buildString {
-                append("Rich Presence activa: ")
-                append(details)
-                if (state.isNotBlank()) {
-                    append(" — ")
-                    append(state)
-                }
+        sdkExecutor.execute {
+            nativeUpdateRichPresence(details, state, startTimestampSeconds)
+        }
+
+        _statusMessage.value = buildString {
+            append("Rich Presence activa: ")
+            append(details)
+            if (state.isNotBlank()) {
+                append(" — ")
+                append(state)
             }
-            Log.d(
-                TAG,
-                "Rich Presence -> details='$details', state='$state', start=$startTimestampSeconds"
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Error actualizando Rich Presence", e)
         }
     }
 
     fun clearRichPresence() {
-        try {
-            // TODO: Llama aquí a `client.clearRichPresence()` en discord_partner_sdk.aar
-            if (_authState.value == AuthState.CONNECTED) {
-                _statusMessage.value = "Conectado a Discord (sin partida activa)"
-            } else {
-                _statusMessage.value = "Presencia limpiada"
-            }
-            Log.d(TAG, "Rich Presence limpiada")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error limpiando Rich Presence", e)
+        if (!nativeLibraryLoaded) return
+
+        sdkExecutor.execute {
+            nativeClearRichPresence()
+        }
+
+        if (_authState.value == AuthState.CONNECTED) {
+            _statusMessage.value = "Conectado como ${currentUsername ?: "usuario"} (sin partida activa)"
+        } else {
+            _statusMessage.value = "Presencia limpiada"
         }
     }
 
     fun runCallbacks() {
-        // TODO: Si tu wrapper del Discord Social SDK requiere RunCallbacks() periódico, invócalo aquí.
+        if (!nativeLibraryLoaded) return
+        sdkExecutor.execute {
+            nativeRunCallbacks()
+        }
     }
 
     private fun generateCodeVerifier(): String {
